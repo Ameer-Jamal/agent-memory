@@ -41,25 +41,36 @@ function spec(ctx, agent) {
         file: path.join(base, 'config/hooks.json'),
         group: 'agent-memory',
         event: 'PreInvocation',
-        value: { hooks: [hook] },
+        value: hook,
       };
     case 'opencode':
       return {
         file: path.join(base, 'plugins/agent-memory.js'),
         value: `// Managed by Agent Memory
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 export default { id: 'agent-memory', async setup(ctx) {
+  const hints = new Map();
   await ctx.session.hook('context', event => {
     if (process.env.AGENT_DISPATCHER_WORKER === '1') return;
-    const message = event.messages.at(-1);
+    const message = event.messages.findLast(m => m.role === 'user');
     if (message?.role !== 'user') return;
     const prompt = typeof message.content === 'string' ? message.content : message.content?.filter(p => p.type === 'text').map(p => p.text).join(' ');
     if (!prompt || prompt.length > 4000) return;
     try {
+      // OpenCode rebuilds the system context after every tool result.
+      const key = createHash('sha256').update(JSON.stringify([event.sessionID, prompt])).digest('hex');
+      const previous = hints.get(key);
+      if (previous && Date.now() - previous.at < 60000) {
+        if (previous.text && !event.system.some(p => p.text === previous.text)) event.system.push({type:'text',text:previous.text});
+        return;
+      }
       const info = JSON.parse(execFileSync(${JSON.stringify(node)}, ${JSON.stringify(args.slice(1))}, {
         input: JSON.stringify({prompt}), encoding:'utf8', timeout: 4000, stdio:['pipe','pipe','ignore']
       }));
-      if (info.context) event.system.push({type:'text', text:info.context});
+      if (hints.size >= 32) hints.delete(hints.keys().next().value);
+      hints.set(key,{text:info.context,at:Date.now()});
+      if (info.context && !event.system.some(p => p.text === info.context)) event.system.push({type:'text', text:info.context});
     } catch { /* Memory is optional. */ }
   });
 } };

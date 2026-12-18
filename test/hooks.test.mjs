@@ -81,6 +81,9 @@ test('installed prompt command and protocol adapters return only bounded referen
   const { root } = install(ctx, { agents, hooks: true });
   const prompt = 'Mercury compiler configuration';
   fs.writeFileSync(path.join(root, 'topics', 'compiler.md'), '# Mercury compiler configuration\nHidden details');
+  const invocation = read(path.join(ctx.home, '.gemini/config/hooks.json'))['agent-memory'].PreInvocation[0];
+  assert.equal(invocation.type, 'command');
+  assert.match(invocation.command, /memory-hook/);
   const command = read(path.join(ctx.home, '.codex/hooks.json')).hooks.UserPromptSubmit[0].hooks[0].command;
   const run = (input) =>
     JSON.parse(
@@ -124,4 +127,13 @@ test('OpenCode plugin loads in a temporary home and adds bounded references to t
   await hook(event);
   assert.equal(event.system.length, 1);
   assert.match(event.system[0].text, /compiler.md/);
+  event.messages.push({ role: 'tool', content: [] });
+  event.system = [];
+  await hook(event);
+  await hook(event);
+  assert.equal(event.system.length, 1);
+  event.messages.push({ role: 'user', content: 'thanks' });
+  event.system = [];
+  await hook(event);
+  assert.deepEqual(event.system, []);
 });
