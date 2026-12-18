@@ -34,6 +34,9 @@ const HELP = `
     --memory-dir PATH   Knowledge folder (default: ~/AgentMemory)
     --notes-dir PATH    Optional existing Markdown notes to consult
     --agents LIST      codex,claude,cursor,antigravity,opencode,copilot,windsurf,cline
+    --hooks             Install prompt lookup hooks, disable automatic writes
+    --hook-capture      Install hooks and capture explicit one-line Remember: requests
+    --no-hooks          Remove managed hooks only
     --allow-capture     Allow Claude to write inbox Markdown files only
     --upgrade-policy    Replace MEMORY.md with efficient policy (backed up)
     --dry-run           Preview setup/uninstall without changing files
@@ -69,7 +72,7 @@ const HELP = `
 function parse(argv) {
   const flags = {}, positional = [];
   const values = new Set(['memory-dir', 'notes-dir', 'agents', 'answer', 'agent', 'source', 'limit', 'start', 'lines', 'plan', 'path', 'port', 'promote']);
-  const booleans = new Set(['allow-capture', 'upgrade-policy', 'dry-run', 'yes', 'json', 'help', 'version', 'archive-duplicates', 'reindex', 'apply', 'live', 'no-open', 'allow-write']);
+  const booleans = new Set(['hooks', 'hook-capture', 'no-hooks', 'allow-capture', 'upgrade-policy', 'dry-run', 'yes', 'json', 'help', 'version', 'archive-duplicates', 'reindex', 'apply', 'live', 'no-open', 'allow-write']);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '-h') { flags.help = true; continue; }
@@ -90,13 +93,14 @@ function options(flags) {
   return {
     memoryDir: flags['memory-dir'], notesDir: flags['notes-dir'],
     agents: flags.agents === 'all' ? AGENTS : flags.agents?.split(',').map(x => x.trim()).filter(Boolean),
+    hooks: Boolean(flags.hooks), hookCapture: Boolean(flags['hook-capture']), noHooks: Boolean(flags['no-hooks']),
     allowCapture: Boolean(flags['allow-capture']),
     upgradePolicy: Boolean(flags['upgrade-policy']),
   };
 }
 
 function publicPlan(plan) {
-  return { memoryDir: plan.state?.memoryDir || plan.root, agents: plan.agents || plan.state?.agents, changes: plan.changes.map(c => ({ path: c.path, action: c.after === null ? 'remove' : c.before === null ? 'create' : 'update', kind: c.kind })), notesKeptOnUninstall: true };
+  return { hooks: Object.keys(plan.state?.hooks || {}), hookCapture: Boolean(plan.state?.hookCapture), memoryDir: plan.state?.memoryDir || plan.root, agents: plan.agents || plan.state?.agents, changes: plan.changes.map(c => ({ path: c.path, action: c.after === null ? 'remove' : c.before === null ? 'create' : 'update', kind: c.kind })), notesKeptOnUninstall: true };
 }
 
 async function main() {
@@ -107,7 +111,7 @@ async function main() {
   const commands = ['setup', 'ui', 'doctor', 'instructions', 'test', 'uninstall', 'search', 'show', 'maintain', 'project', 'verify', 'mcp', 'mcp-config'];
   if (!commands.includes(cmd)) throw new Error(`Unknown command: ${cmd}. Run agent-memory --help.`);
   if (positional.length > (['test', 'instructions', 'search', 'show', 'project'].includes(cmd) ? 2 : 1)) throw new Error('Unexpected extra arguments. Run agent-memory --help.');
-  const setupOnly = ['memory-dir', 'notes-dir', 'agents', 'allow-capture', 'upgrade-policy'];
+  const setupOnly = ['memory-dir', 'notes-dir', 'agents', 'hooks', 'hook-capture', 'no-hooks', 'allow-capture', 'upgrade-policy'];
   if (cmd !== 'setup' && setupOnly.some(k => flags[k] !== undefined)) throw new Error('Folder, agent, and capture options belong to the setup command.');
   if (flags['dry-run'] && !['setup', 'uninstall', 'project', 'maintain'].includes(cmd)) throw new Error('--dry-run is supported for setup, project, maintenance and uninstall only.');
   if (flags.answer !== undefined && !(cmd === 'test' && sub === 'check')) throw new Error('--answer is supported for test check only.');
@@ -157,7 +161,8 @@ async function main() {
       }
       console.log(`\n  Memory: ${plan.root}\n  Agents: ${plan.agents.join(', ')}\n`);
       for (const c of publicPlan(plan).changes) console.log(`  ${c.action.toUpperCase().padEnd(6)} ${c.path}`);
-      if (!plan.changes.length) console.log('  Already configured. No content changes needed.');
+      if (plan.state.hooks) console.log('  Prompt hooks: ' + Object.keys(plan.state.hooks).join(', ') + '. Explicit Remember: capture ' + (plan.state.hookCapture ? 'enabled' : 'disabled'));
+      if (!plan.changes.length && !plan.state.hooks) console.log('  Already configured. No content changes needed.');
       console.log(`\n  Private backups and installer state: ${ctx.configDir}`);
       if (flags['dry-run']) { console.log('\n  Preview only. No files changed.'); return; }
       if (!await confirm('Apply this setup?')) { console.log('Cancelled. No files changed.'); return; }

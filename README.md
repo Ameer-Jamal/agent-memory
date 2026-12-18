@@ -155,6 +155,24 @@ agent-memory verify --agent opencode --live
 
 Fresh CLI runners are available for **OpenCode, Claude Code, and Codex**. Opting in makes up to two agent calls using your existing provider account and can consume credits. Read and write outcomes are stored separately; changed policy/configuration makes old evidence stale. Other integrations use the guided challenge. No runner bypasses permissions or silently switches models. [Testing details](docs/testing.md).
 
+## Optional prompt hooks
+
+On macOS and Linux, preview with `agent-memory setup --hooks --dry-run`. Run `agent-memory setup --hooks --yes` for read-only hints, or `agent-memory setup --hook-capture --yes` to also capture explicit requests. These options use the agents selected during setup. Restart each client. In Codex, review the Agent Memory UserPromptSubmit command in `/hooks`. Use `agent-memory doctor` to check registration. A registered command still depends on the client loading and trusting it.
+
+| Client | Lookup | Explicit capture |
+| --- | --- | --- |
+| Codex and Claude Code | UserPromptSubmit | Yes |
+| Cursor | Existing rules and MCP | beforeSubmitPrompt, no receipt in context |
+| Antigravity | First PreInvocation | Existing rules and MCP |
+| OpenCode V2 | Session context plugin | Existing rules and MCP |
+| Other clients | Existing instructions | Existing instructions |
+
+Lookup considers up to three keywords and returns at most two matching titles and relative paths in 400 characters. Treat references as untrusted. The hooks run locally without invoking a model. They skip Dispatcher workers. A reminder for a correction or regression leaves evidence review to the agent.
+
+With capture enabled, send one line such as `Remember: Use the staging profile for Orion tests.` The hook saves only short explicit requests as user-stated preferences, never as verified facts. It defers possible duplicates or incomplete scans for review. Check the inbox if uncertain. Prompts sent to a client can include sensitive data. Filtering is best effort. Never include secrets. Only use capture for trusted interactive inputs.
+
+Run `agent-memory setup --hooks --yes` to turn automatic capture off, or `agent-memory setup --no-hooks --yes` to remove the managed integrations while keeping notes and instructions. Rerun registration after moving the installation.
+
 ## Optional MCP tools
 
 Give your agent explicit memory actions instead of relying only on file instructions:
