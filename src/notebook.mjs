@@ -62,12 +62,17 @@ function head(file, budget, maximum = 65536) {
   noLink(file);
   const size = fs.statSync(file).size;
   const length = Math.min(size, maximum, budget.remaining);
-  if (length < size) budget.partial = true;
+  // A short first pass is only partial until the same file has been read in full.
+  if (budget.incomplete) {
+    if (length < size) budget.incomplete.add(file);
+    else budget.incomplete.delete(file);
+  } else if (length < size) budget.partial = true;
   if (length <= 0) return '';
   const fd = fs.openSync(file, 'r');
   try {
     const buffer = Buffer.alloc(length);
     const n = fs.readSync(fd, buffer, 0, length, 0);
+    if (n < length) budget.partial = true;
     budget.remaining -= n;
     return buffer.toString('utf8', 0, n);
   } finally { fs.closeSync(fd); }
@@ -89,7 +94,7 @@ function bounded(value, key, cap = SEARCH_CAP) {
   return value;
 }
 
-export function search(ctx, query, { limit = 8, source = 'memory', now = Date.now() } = {}) {
+export function search(ctx, query, { limit = 8, source = 'memory', now = Date.now(), promptHint = false } = {}) {
   const state = notebook(ctx);
   if (typeof query !== 'string' || !query.trim() || query.length > 200) throw new Error('Use a short query of up to 200 characters.');
   if (!Number.isInteger(limit) || limit < 1 || limit > 8) throw new Error('Search returns 1–8 hits. Narrow the query instead of increasing the cap.');
@@ -98,13 +103,15 @@ export function search(ctx, query, { limit = 8, source = 'memory', now = Date.no
   const root = source === 'notes' ? state.notesDir : state.memoryDir;
   const roots = source === 'notes' ? [root] : ['topics', 'inbox'].map(d => path.join(root, d));
   const terms = [...new Set(query.toLowerCase().trim().split(/\s+/u))];
+  // Prompt hints allow one missing term within the same I/O budget.
+  const qualifies = tf => promptHint ? tf.filter(n => n > 0).length >= 2 : tf.every(n => n > 0);
   let files = [], partial = false;
   for (const folder of roots) {
     if (!fs.existsSync(folder)) continue;
     const result = walkMarkdown(folder, 10000 - files.length);
     files.push(...result.files); partial ||= result.partial;
   }
-  const budget = { remaining: 8 * 1024 * 1024, partial: false };
+  const budget = { remaining: 8 * 1024 * 1024, partial: false, incomplete: new Set() };
   const weighted = (fields, term) => Object.entries(FIELD_WEIGHT).reduce((sum, [f, w]) => sum + w * count(fields[f], term), 0);
   const df = terms.map(() => 0), candidates = [], deferred = []; let scanned = 0;
   // Cheap pass over every file: name, heading and a 2 KiB prefix. Deep reads are limited to likely matches.
@@ -115,7 +122,7 @@ export function search(ctx, query, { limit = 8, source = 'memory', now = Date.no
     const fields = fieldsOf(`${name} ${heading}`, text), tf = terms.map(t => weighted(fields, t));
     tf.forEach((n, i) => { if (n > 0) df[i]++; });
     const item = { file, name, heading };
-    if (tf.every(n => n > 0)) candidates.push({ ...item, text, tf, length: Math.max(1, text.split(/\s+/u).length), titleHit: terms.every(t => fields.title.includes(t)) });
+    if (qualifies(tf)) candidates.push({ ...item, text, tf, length: Math.max(1, text.split(/\s+/u).length), titleHit: terms.every(t => fields.title.includes(t)) });
     else deferred.push(item);
   }
   // A deep read enriches an existing match; it must never be required to return
@@ -127,7 +134,7 @@ export function search(ctx, query, { limit = 8, source = 'memory', now = Date.no
     const previous = docs.get(item.file);
     if (previous && text.length < previous.text.length) return;
     totalLength += length - (previous?.length || 0); if (!previous) deepCount++;
-    if (tf.every(n => n > 0)) docs.set(item.file, { ...item, text, tf, length, titleHit: terms.every(t => fields.title.includes(t)) });
+    if (qualifies(tf)) docs.set(item.file, { ...item, text, tf, length, titleHit: terms.every(t => fields.title.includes(t)) });
   };
   for (const item of candidates) { if (!budget.remaining) { partial = true; break; } deep(item); }
   for (const item of deferred) {
@@ -148,7 +155,7 @@ export function search(ctx, query, { limit = 8, source = 'memory', now = Date.no
     return { path: d.name, title: d.heading, line: Math.max(1, i + 1), match: 'text', snippet: (lines[i] || '').slice(0, 180), score };
   });
   matches.sort((a, b) => b.score - a.score || cmp(a.path, b.path));
-  return bounded({ query, source, hits: matches.slice(0, limit).map(({ score, ...hit }) => hit), scanned, partial: partial || budget.partial, outputTruncated: false, guidance: matches.length ? 'Open only a matching excerpt. Start with at most two notes.' : 'No useful match in the scanned notes. Continue with current evidence; narrow scope if scan was partial.' }, 'hits');
+  return bounded({ query, source, hits: matches.slice(0, limit).map(({ score, ...hit }) => hit), scanned, partial: partial || budget.partial || budget.incomplete.size > 0, outputTruncated: false, guidance: matches.length ? 'Open only a matching excerpt. Start with at most two notes.' : 'No useful match in the scanned notes. Continue with current evidence; narrow scope if scan was partial.' }, 'hits');
 }
 
 export function show(ctx, relative, { start = 1, lines = 40, source = 'memory' } = {}) {

@@ -1,3 +1,4 @@
+import { planHooks, hooksPresent } from './hooks.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -151,7 +152,19 @@ export function planSetup(ctx, options) {
       if (!records.some(r => r.path === p)) records.push({ path: p, kind: 'permission', original: before, installed: after, rule });
     }
   }
-  return { root, agents, changes, state: { ...previous, schema: 1, version: VERSION, memoryDir: root, notesDir, agents, records } };
+  const state = { ...previous, schema: 1, version: VERSION, memoryDir: root, notesDir, agents, records };
+  if (options.noHooks && (options.hooks || options.hookCapture)) throw new Error('Choose --no-hooks or enable hooks.');
+  if (options.noHooks && state.hooks) {
+    planHooks(ctx,state,changes,true);
+    delete state.hooks;
+    delete state.hookCapture;
+  } else if (options.hooks || options.hookCapture || state.hooks) {
+    if (process.platform === 'win32') throw new Error('Prompt hooks currently require a POSIX shell.');
+    state.hooks = planHooks(ctx,state,changes);
+    if (options.hookCapture) state.hookCapture = true;
+    else if (options.hooks) state.hookCapture = false;
+  }
+  return { root, agents, changes, state };
 }
 
 function apply(ctx, changes, state) {
@@ -222,6 +235,7 @@ export function planUninstall(ctx) {
     }
     if (before !== after) changes.push({ path: r.path, before, after, mode: fs.statSync(r.path).mode & 0o777 });
   }
+  if (state.hooks) planHooks(ctx,state,changes,true);
   return { state, changes };
 }
 
@@ -245,6 +259,8 @@ export function doctor(ctx) {
   try { fs.accessSync(path.join(state.memoryDir, 'inbox'), fs.constants.W_OK); add(true, 'Your OS user can write to inbox/ (agent sandbox access must be checked separately)'); } catch { add(false, 'Inbox is not writable by your OS user'); }
   const verification = read(path.join(ctx.configDir, 'verification.json'));
   let verified = {}; try { verified = JSON.parse(verification || '{}'); } catch { /* Report unverified rather than trust damaged results. */ }
+  for (const agent of Object.keys(state.hooks || {})) add(hooksPresent(ctx,state,agent), agent + ': prompt hook registered (execution unverified)');
+  if (state.hooks?.codex) checks.push({status:'manual',label:'Review and trust the Agent Memory UserPromptSubmit command in Codex /hooks.'});
   const connections = [];
   for (const a of state.agents) {
     const r = state.records.find(r => r.path === targets(ctx)[a]);
