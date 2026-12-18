@@ -62,12 +62,17 @@ function head(file, budget, maximum = 65536) {
   noLink(file);
   const size = fs.statSync(file).size;
   const length = Math.min(size, maximum, budget.remaining);
-  if (length < size) budget.partial = true;
+  // A short first pass is only partial until the same file has been read in full.
+  if (budget.incomplete) {
+    if (length < size) budget.incomplete.add(file);
+    else budget.incomplete.delete(file);
+  } else if (length < size) budget.partial = true;
   if (length <= 0) return '';
   const fd = fs.openSync(file, 'r');
   try {
     const buffer = Buffer.alloc(length);
     const n = fs.readSync(fd, buffer, 0, length, 0);
+    if (n < length) budget.partial = true;
     budget.remaining -= n;
     return buffer.toString('utf8', 0, n);
   } finally { fs.closeSync(fd); }
@@ -106,7 +111,7 @@ export function search(ctx, query, { limit = 8, source = 'memory', now = Date.no
     const result = walkMarkdown(folder, 10000 - files.length);
     files.push(...result.files); partial ||= result.partial;
   }
-  const budget = { remaining: 8 * 1024 * 1024, partial: false };
+  const budget = { remaining: 8 * 1024 * 1024, partial: false, incomplete: new Set() };
   const weighted = (fields, term) => Object.entries(FIELD_WEIGHT).reduce((sum, [f, w]) => sum + w * count(fields[f], term), 0);
   const df = terms.map(() => 0), candidates = [], deferred = []; let scanned = 0;
   // Cheap pass over every file: name, heading and a 2 KiB prefix. Deep reads are limited to likely matches.
@@ -150,7 +155,7 @@ export function search(ctx, query, { limit = 8, source = 'memory', now = Date.no
     return { path: d.name, title: d.heading, line: Math.max(1, i + 1), match: 'text', snippet: (lines[i] || '').slice(0, 180), score };
   });
   matches.sort((a, b) => b.score - a.score || cmp(a.path, b.path));
-  return bounded({ query, source, hits: matches.slice(0, limit).map(({ score, ...hit }) => hit), scanned, partial: partial || budget.partial, outputTruncated: false, guidance: matches.length ? 'Open only a matching excerpt. Start with at most two notes.' : 'No useful match in the scanned notes. Continue with current evidence; narrow scope if scan was partial.' }, 'hits');
+  return bounded({ query, source, hits: matches.slice(0, limit).map(({ score, ...hit }) => hit), scanned, partial: partial || budget.partial || budget.incomplete.size > 0, outputTruncated: false, guidance: matches.length ? 'Open only a matching excerpt. Start with at most two notes.' : 'No useful match in the scanned notes. Continue with current evidence; narrow scope if scan was partial.' }, 'hits');
 }
 
 export function show(ctx, relative, { start = 1, lines = 40, source = 'memory' } = {}) {

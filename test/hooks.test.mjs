@@ -66,6 +66,11 @@ test('only opted-in direct Remember prompts create a note, once, and disabling l
   await onPrompt(ctx, 'opencode', input);
   await onPrompt({ ...ctx, env: { AGENT_DISPATCHER_WORKER: '1' } }, 'codex', input);
   assert.equal(count(), n);
+  const large = path.join(root, 'topics', 'other.md');
+  fs.writeFileSync(large, 'unrelated '.repeat(7500));
+  assert.match(JSON.stringify(await onPrompt(ctx, 'codex', input)), /deferred/);
+  assert.equal(count(), n);
+  fs.writeFileSync(large, 'unrelated '.repeat(400));
   const result = await onPrompt(ctx, 'codex', input);
   assert.match(JSON.stringify(result), /saved/);
   await onPrompt(ctx, 'claude', input);
