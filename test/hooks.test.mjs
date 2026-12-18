@@ -86,7 +86,8 @@ test('installed prompt command and protocol adapters return only bounded referen
     JSON.parse(
       execFileSync('/bin/sh', ['-c', command], {
         input,
-        env: { ...process.env, HOME: ctx.home, AGENT_DISPATCHER_WORKER: '0' },
+        // The hook resolves client config paths relative to this home. Never inherit host overrides.
+        env: { HOME: ctx.home, PATH: process.env.PATH },
       }),
     );
   const output = run(JSON.stringify({ prompt }));
@@ -100,6 +101,9 @@ test('installed prompt command and protocol adapters return only bounded referen
 });
 
 test('OpenCode plugin loads in a temporary home and adds bounded references to the request', async (t) => {
+  const worker = process.env.AGENT_DISPATCHER_WORKER;
+  delete process.env.AGENT_DISPATCHER_WORKER;
+  t.after(() => { if (worker !== undefined) process.env.AGENT_DISPATCHER_WORKER = worker; });
   const ctx = fixture(t);
   const { root } = install(ctx, { agents: ['opencode'], hooks: true });
   fs.writeFileSync(path.join(root, 'topics', 'compiler.md'), '# Mercury compiler configuration\nHidden details');
