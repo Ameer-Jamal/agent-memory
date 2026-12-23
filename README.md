@@ -1,3 +1,5 @@
+> **Moved to [HiveMind](https://github.com/Ameer-Jamal/HiveMind).** This repository is archived. Install and updates are in HiveMind.
+
 <p align="center">
   <img src="docs/assets/overview.svg" alt="Agent Memory: one shared Markdown notebook connecting eight coding agents through small, bounded lookups" width="100%">
 </p>
