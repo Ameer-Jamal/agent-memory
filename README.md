@@ -22,4 +22,12 @@ With saving enabled, ask your assistant to record a fix after you’ve tested it
 
 You can open, edit or delete the notes in any text editor.
 
+## Check your setup
+
+Search from your terminal to check that HiveMind can read your notebook. An empty result is normal for a new folder.
+
+```sh
+hivemind memory search "test database"
+```
+
 [Choose a folder and set up the standalone app](docs/guide.md#get-started) · [Check your setup](docs/guide.md#verify-it-works)
